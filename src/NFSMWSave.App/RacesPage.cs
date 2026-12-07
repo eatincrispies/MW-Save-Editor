@@ -1,10 +1,11 @@
-using NFSMWSave.Core;
+﻿using NFSMWSave.Core;
 
 namespace NFSMWSave.App;
 
 internal sealed class RacesPage : EditorPage
 {
     private const string AllGroups = "All events";
+    private const string CustomGroup = "Custom events";
     private readonly ListBox _groups = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly ListView _list = Ui.List();
     private readonly Label _selection = new() { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(Ui.S(4), Ui.S(6), Ui.S(8), Ui.S(2)) };
@@ -100,13 +101,15 @@ internal sealed class RacesPage : EditorPage
         _groups.BeginUpdate();
         _groups.Items.Clear();
         _groups.Items.Add(Choice(AllGroups, races));
-        foreach (var group in races.GroupBy(r => Career.RaceGroupName(r.Group)).OrderBy(g => g.Key == "Other" ? 1 : 0))
+        foreach (var group in races.GroupBy(GroupOf).OrderBy(g => g.Key == CustomGroup ? 2 : g.Key == "Other" ? 1 : 0))
         {
             _groups.Items.Add(Choice(group.Key, group));
         }
         _groups.EndUpdate();
         _groups.SelectedItem = _groups.Items.Cast<GroupChoice>().FirstOrDefault(g => g.Name == current) ?? _groups.Items[0];
     }
+
+    private static string GroupOf(RaceRecord race) => race.IsCustom ? CustomGroup : Career.RaceGroupName(race.Group);
 
     private static GroupChoice Choice(string name, IEnumerable<RaceRecord> races)
     {
@@ -125,10 +128,10 @@ internal sealed class RacesPage : EditorPage
         var top = _list.TopItem?.Index ?? 0;
         _list.BeginUpdate();
         _list.Items.Clear();
-        foreach (var race in File.Races.Races.Where(r => group == AllGroups || Career.RaceGroupName(r.Group) == group))
+        foreach (var race in File.Races.Races.Where(r => group == AllGroups || GroupOf(r) == group))
         {
             var item = new ListViewItem(race.Id) { Tag = race };
-            item.SubItems.Add(Career.RaceGroupName(race.Group));
+            item.SubItems.Add(GroupOf(race));
             item.SubItems.Add(YesNo(race.Has(RaceFlags.CareerCompleted)));
             item.SubItems.Add(YesNo(race.Has(RaceFlags.QuickRaceCompleted)));
             item.SubItems.Add(YesNo(race.Has(RaceFlags.QuickRaceUnlocked)));

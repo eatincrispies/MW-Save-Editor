@@ -25,9 +25,15 @@ public sealed class MainForm : Form
     private readonly ToolStripMenuItem _export = new("&Export");
     private readonly ToolStripMenuItem _verify = new("&Verify Save");
     private readonly ToolStripMenuItem _match = new("&Match My Game's Car List...");
+    private readonly ToolStripMenuItem _gameFolder = new("Set &Game Folder...");
+    private readonly ToolStripMenuItem _update = new("&Update Save From Game Files...");
+    private GameInstall? _game;
     private readonly HashSet<string> _backedUp = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TableLayoutPanel _welcome = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1, BackColor = Theme.Back };
     private SaveFile? _file;
     private bool _dirty;
+    private bool _warmed;
+    private const int WarmBatch = 15;
 
     public MainForm(string? path = null)
     {
@@ -63,6 +69,8 @@ public sealed class MainForm : Form
         }
         _tabs.ImageList = images;
         _tabs.Enabled = false;
+        _tabs.Visible = false;
+        _summary.Visible = false;
 
         var statusStrip = new StatusStrip { SizingGrip = true };
         statusStrip.Items.AddRange([_status, _integrity]);
@@ -77,6 +85,7 @@ public sealed class MainForm : Form
         ]);
 
         var menu = BuildMenu();
+        Controls.Add(BuildWelcome());
         Controls.Add(_tabs);
         Controls.Add(_summary);
         Controls.Add(menu);
@@ -92,8 +101,9 @@ public sealed class MainForm : Form
             }
         };
         FormClosing += (_, e) => e.Cancel = !ConfirmDiscard();
+        LoadGame(AppSettings.GameFolder ?? AppSettings.FindInstalledGame());
         UpdateChrome();
-        _status.Text = "Open a Most Wanted PC profile to begin.";
+        _status.Text = "Open a Most Wanted save to begin.";
         if (path is not null)
         {
             Shown += (_, _) => OpenFile(path);
@@ -101,6 +111,20 @@ public sealed class MainForm : Form
     }
 
     public TabControl Tabs => _tabs;
+
+    private Control BuildWelcome()
+    {
+        var title = new Label { Text = "No save open", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), Anchor = AnchorStyles.None, Margin = new Padding(Ui.S(4)) };
+        var hint = new Label { Text = "Open a save to start editing. You can also drag a save file onto this window.", AutoSize = true, ForeColor = Theme.Muted, Anchor = AnchorStyles.None, Margin = new Padding(Ui.S(4), Ui.S(2), Ui.S(4), Ui.S(10)) };
+        var open = Ui.Action("Open Save...", BrowseOpen, 130);
+        open.Anchor = AnchorStyles.None;
+        var column = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, BackColor = Theme.Back, Anchor = AnchorStyles.None };
+        column.Controls.Add(title);
+        column.Controls.Add(hint);
+        column.Controls.Add(open);
+        _welcome.Controls.Add(column, 0, 0);
+        return _welcome;
+    }
 
     private static Label SummaryValue() => new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 10f), Margin = new Padding(0) };
 
@@ -132,7 +156,9 @@ public sealed class MainForm : Form
         var tools = new ToolStripMenuItem("&Tools");
         _verify.Click += (_, _) => ShowVerify();
         _match.Click += (_, _) => MatchCarList();
-        tools.DropDownItems.AddRange([_verify, _match]);
+        _gameFolder.Click += (_, _) => ChooseGameFolder();
+        _update.Click += (_, _) => UpdateFromGame();
+        tools.DropDownItems.AddRange([_verify, _match, new ToolStripSeparator(), _gameFolder, _update]);
 
         var help = new ToolStripMenuItem("&Help");
         var howTo = new ToolStripMenuItem("&How to Use");
@@ -207,6 +233,7 @@ public sealed class MainForm : Form
         try
         {
             var file = SaveFile.Open(path);
+            file.UseGame(_game);
             _file = file;
             _dirty = false;
             foreach (var page in _pages)
@@ -215,6 +242,7 @@ public sealed class MainForm : Form
             }
             _tabs.Enabled = true;
             UpdateChrome();
+            WarmUp();
             var report = file.Verify();
             _status.Text = report.AllValid ? $"Opened {path}" : "This save has failed checks. Saving will repair them.";
             WarnIfForeign();
@@ -229,6 +257,35 @@ public sealed class MainForm : Form
             MessageBox.Show(this, ex.Message, "Could not open file", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
+    }
+
+    private void WarmUp()
+    {
+        if (_warmed)
+        {
+            return;
+        }
+        _warmed = true;
+        var queue = new Queue<Control>(_tabs.TabPages.Cast<TabPage>().SelectMany(page => page.Controls.Cast<Control>()));
+        var timer = new System.Windows.Forms.Timer { Interval = 1 };
+        timer.Tick += (_, _) =>
+        {
+            for (var i = 0; i < WarmBatch && queue.Count > 0 && !IsDisposed; i++)
+            {
+                var control = queue.Dequeue();
+                _ = control.Handle;
+                foreach (Control child in control.Controls)
+                {
+                    queue.Enqueue(child);
+                }
+            }
+            if (queue.Count == 0 || IsDisposed)
+            {
+                timer.Stop();
+                timer.Dispose();
+            }
+        };
+        timer.Start();
     }
 
     private void WarnIfForeign()
@@ -272,6 +329,108 @@ public sealed class MainForm : Form
             _file.Career.StableStamp = installed.Value;
             MarkDirty();
             _status.Text = "Car list stamp updated. Save to apply it.";
+        }
+    }
+
+    private string? LoadGame(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder) || !GameInstall.IsGameFolder(folder))
+        {
+            return "That folder doesn't have the game's GLOBAL\\attributes.bin and GLOBAL\\gameplay.bin files. Pick the folder that has speed.exe in it.";
+        }
+        try
+        {
+            _game = GameInstall.Load(folder);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            return $"The game files in that folder couldn't be read.\n\n{ex.Message}";
+        }
+    }
+
+    private void ChooseGameFolder()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Pick your Most Wanted install folder (the one with speed.exe in it).", UseDescriptionForTitle = true, InitialDirectory = _game?.Folder ?? "" };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+        var problem = LoadGame(dialog.SelectedPath);
+        if (problem is not null)
+        {
+            MessageBox.Show(this, problem, "Game folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        AppSettings.GameFolder = _game!.Folder;
+        if (_file is not null)
+        {
+            Ui.Commit(this);
+            _file.UseGame(_game);
+            ReloadPages();
+        }
+        UpdateChrome();
+        _status.Text = $"Using game files from {_game.Folder}: {_game.Songs.Count} songs, {_game.EventIds.Count} race events, {_game.Cars.Count} stock cars.";
+    }
+
+    private void UpdateFromGame()
+    {
+        if (_file is null)
+        {
+            return;
+        }
+        if (_game is null)
+        {
+            ChooseGameFolder();
+            if (_game is null)
+            {
+                return;
+            }
+        }
+        Ui.Commit(this);
+        var game = _game;
+        _file.UseGame(game);
+        var songs = _file.Options.MissingSongs(game.SongPlays);
+        var cars = _file.Stable.MissingStockCars(game.Cars);
+        var custom = _file.Races.CustomCount;
+        var lines = new List<string>();
+        if (songs > 0)
+        {
+            lines.Add($"Add {songs} song{(songs == 1 ? "" : "s")} to the EA Trax playlist");
+        }
+        if (cars.Count > 0)
+        {
+            lines.Add($"Add {cars.Count} car{(cars.Count == 1 ? "" : "s")} to the stock car list: {string.Join(", ", cars.Select(c => c.Model))}");
+        }
+        var races = custom > 0 ? $"\n\nThis save already has {custom} custom race event{(custom == 1 ? "" : "s")}, listed under Races > Custom events." : "\n\nNew race events show up under Races > Custom events once the game has saved this profile with them installed.";
+        if (lines.Count == 0)
+        {
+            ReloadPages();
+            MessageBox.Show(this, $"This save already has every song and stock car from {game.Folder}.{races}", "Update save", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var console = _file.Map.Platform == SavePlatform.PC ? "" : "\n\nThese game files are from the PC version. Only use this on a console save if its game has the same mods.";
+        var answer = MessageBox.Show(this, $"Update this save from {game.Folder}?\n\n- {string.Join("\n- ", lines)}\n\nYour own cars and progress stay as they are.{console}{races}", "Update save", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer != DialogResult.Yes)
+        {
+            return;
+        }
+        try
+        {
+            _file.Options.FitPlaylist(game.SongPlays);
+            _file.Stable.RestoreStockCars(cars);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Update save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        MarkDirty();
+        ReloadPages();
+        _status.Text = "Save updated from your game files. Press Ctrl+S to write it.";
+        if (cars.Count > 0 && _file.Map.Platform == SavePlatform.PC && GameFolder.InstalledStamp(_file.Path) is { } stamp && stamp != _file.Career.StableStamp)
+        {
+            MatchCarList();
         }
     }
 
@@ -466,8 +625,19 @@ public sealed class MainForm : Form
         _export.Enabled = open;
         _verify.Enabled = open;
         _match.Enabled = open && _file!.Map.Platform == SavePlatform.PC;
+        _update.Enabled = open;
         Text = open ? $"{_file!.Career.ProfileName}{(_dirty ? " *" : "")} - {AppName}" : AppName;
-        _summary.Visible = open;
+        if (_tabs.Visible != open)
+        {
+            SuspendLayout();
+            _summary.Visible = open;
+            _tabs.Visible = open;
+            _welcome.Visible = !open;
+            Controls.SetChildIndex(_welcome, 0);
+            Controls.SetChildIndex(_tabs, 1);
+            Controls.SetChildIndex(_summary, 2);
+            ResumeLayout(true);
+        }
         if (open)
         {
             var save = _file!;

@@ -1,4 +1,4 @@
-using NFSMWSave.Core;
+﻿using NFSMWSave.Core;
 
 namespace NFSMWSave.App;
 
@@ -32,7 +32,7 @@ internal sealed class EaTraxPanel : Panel
         var hint = Ui.Note(600);
         hint.Text = "Double-click a song's Play setting to change it. Right-click to move songs up or down.";
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Back, WrapContents = false };
-        top.Controls.AddRange([Ui.Section("EA™ TRAX", fields, 320), Ui.Column(hint, _note)]);
+        top.Controls.AddRange([Ui.Section("EAâ„¢ TRAX", fields, 320), Ui.Column(hint, _note)]);
 
         _list.MultiSelect = true;
         _list.Columns.Add("#", -2, HorizontalAlignment.Right);
@@ -71,7 +71,7 @@ internal sealed class EaTraxPanel : Panel
         _playMode.SelectedIndex = options.HasPlayMode ? Math.Clamp(options.PlayMode, 0, GameOptions.PlayModes.Count - 1) : -1;
         _binding = false;
         var readable = options.HasPlaylist;
-        _note.Text = readable ? "" : "This save's playlist couldn't be read, so it can't be changed here.";
+        _note.Text = readable ? "" : "This save's playlist doesn't match the song list the editor knows. If your game has a custom playlist, set your game folder and use Tools > Update Save From Game Files.";
         _note.Visible = !readable;
         _list.Enabled = readable;
         Fill();
@@ -92,7 +92,7 @@ internal sealed class EaTraxPanel : Panel
             var entries = _file.Options.Playlist;
             for (var i = 0; i < entries.Count; i++)
             {
-                var song = GameOptions.Songs[entries[i].Song];
+                var song = _file.Options.SongList[entries[i].Song];
                 var item = new ListViewItem((i + 1).ToString("00")) { Tag = entries[i].Song };
                 item.SubItems.Add(song.Title);
                 item.SubItems.Add(song.Artist);
@@ -174,7 +174,7 @@ internal sealed class EaTraxPanel : Panel
         Save(entries);
     }
 
-    private void Move(int direction)
+    private void MoveSongs(int direction)
     {
         if (_file is null)
         {
@@ -215,8 +215,8 @@ internal sealed class EaTraxPanel : Panel
                 Ui.Item(menu, $"Play: {GameOptions.SongPlay[i]}", () => SetPlay(Selected(), value));
             }
             Ui.Line(menu);
-            Ui.Item(menu, "Move Up", () => Move(-1));
-            Ui.Item(menu, "Move Down", () => Move(1));
+            Ui.Item(menu, "Move Up", () => MoveSongs(-1));
+            Ui.Item(menu, "Move Down", () => MoveSongs(1));
             Ui.Line(menu);
         }
         Ui.Item(menu, "Select All", SelectAll, _list.Items.Count > 0);
