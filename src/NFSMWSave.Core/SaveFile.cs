@@ -44,6 +44,12 @@ public sealed class SaveFile
     public UnlockTable Unlocks { get; }
     public CareerProgress Progress { get; }
 
+    public void UseGame(GameInstall? game)
+    {
+        Options.SongList = game is { Songs.Count: > 0 } ? game.Songs : GameOptions.Songs;
+        Races.UseGameEvents(game?.EventIds ?? []);
+    }
+
     public static SaveFile Open(string path) => Parse(File.ReadAllBytes(path), path);
 
     public static SaveFile Parse(byte[] source, string? path = null)

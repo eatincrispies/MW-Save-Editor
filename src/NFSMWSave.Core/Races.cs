@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 
 namespace NFSMWSave.Core;
 
@@ -17,18 +17,20 @@ public sealed class RaceRecord
     private readonly SaveBuffer _d;
     private readonly int _at;
 
-    internal RaceRecord(SaveBuffer d, int at, string id)
+    internal RaceRecord(SaveBuffer d, int at, string id, bool custom)
     {
         _d = d;
         _at = at;
         Id = id;
+        IsCustom = custom;
         var dot = id.IndexOf('.');
         Group = dot > 0 && int.TryParse(id[..dot], out var group) ? group : 0;
     }
 
     public string Id { get; }
     public int Group { get; }
-    public bool IsBlacklist => Group is >= Career.FirstRank and <= Career.LastRank;
+    public bool IsCustom { get; }
+    public bool IsBlacklist => !IsCustom && Group is >= Career.FirstRank and <= Career.LastRank;
 
     public RaceFlags Flags
     {
@@ -45,22 +47,52 @@ public sealed class RaceTable
 {
     private static readonly Dictionary<uint, string> Names = LoadNames();
 
+    private readonly SaveBuffer _d;
+    private readonly Dictionary<uint, string> _custom = [];
+
     public RaceTable(SaveBuffer d)
     {
-        var count = Math.Min(d.U32(d.Map.RaceCount), (uint)Layout.MaxRaces);
+        _d = d;
+        Races = Scan();
+    }
+
+    public int CustomCount => Races.Count(r => r.IsCustom);
+
+    public void UseGameEvents(IEnumerable<string> eventIds)
+    {
+        _custom.Clear();
+        foreach (var id in eventIds)
+        {
+            var hash = AttribHash.Of(id);
+            if (!Names.ContainsKey(hash))
+            {
+                _custom.TryAdd(hash, id);
+            }
+        }
+        Races = Scan();
+    }
+
+    private List<RaceRecord> Scan()
+    {
+        var count = Math.Min(_d.U32(_d.Map.RaceCount), (uint)Layout.MaxRaces);
         var races = new List<RaceRecord>();
         for (var i = 0; i < count; i++)
         {
-            var at = d.Map.Races + i * Layout.RaceSize;
-            if (Names.TryGetValue(d.U32(at), out var id))
+            var at = _d.Map.Races + i * Layout.RaceSize;
+            var hash = _d.U32(at);
+            if (Names.TryGetValue(hash, out var id))
             {
-                races.Add(new RaceRecord(d, at, id));
+                races.Add(new RaceRecord(_d, at, id, false));
+            }
+            else if (_custom.TryGetValue(hash, out var custom))
+            {
+                races.Add(new RaceRecord(_d, at, custom, true));
             }
         }
-        Races = races.OrderBy(r => SortKey(r.Id)).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
+        return races.OrderBy(r => SortKey(r.Id)).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
     }
 
-    public IReadOnlyList<RaceRecord> Races { get; }
+    public IReadOnlyList<RaceRecord> Races { get; private set; }
 
     public void UnlockAllQuickRaces()
     {

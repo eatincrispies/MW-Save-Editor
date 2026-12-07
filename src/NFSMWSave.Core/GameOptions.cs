@@ -1,4 +1,4 @@
-namespace NFSMWSave.Core;
+﻿namespace NFSMWSave.Core;
 
 public sealed record VolumeField(string Name, int Index);
 
@@ -101,6 +101,8 @@ public sealed class GameOptions(SaveBuffer d)
     private const int PlaylistEntrySize = 8;
     private const int PlaylistPlay = 4;
 
+    public const int MaxPlaylist = 30;
+
     public static readonly IReadOnlyList<string> PlayModes = ["Sequential", "Random"];
     public static readonly IReadOnlyList<string> SongPlay = ["Off", "Menu", "Racing", "All"];
 
@@ -161,9 +163,11 @@ public sealed class GameOptions(SaveBuffer d)
     public static readonly IReadOnlyList<string> MapModes = ["Static", "Rotate", "Off"];
     public static readonly IReadOnlyList<string> Cameras = ["Bumper", "Hood", "Close", "Far", "Super Far"];
 
+    private IReadOnlyList<TraxSong> _songs = Songs;
+
     private SaveLayout Map => d.Map;
 
-    public IReadOnlyList<string> AudioModes => Map.BoolSize == WidescreenBoolSize ? ["Mono", "Stereo", "Dolby™ Pro Logic II"] : ["Mono", "Stereo"];
+    public IReadOnlyList<string> AudioModes => Map.BoolSize == WidescreenBoolSize ? ["Mono", "Stereo", "Dolbyâ„¢ Pro Logic II"] : ["Mono", "Stereo"];
 
     public bool HasWidescreen => Map.BoolSize == WidescreenBoolSize;
 
@@ -253,7 +257,13 @@ public sealed class GameOptions(SaveBuffer d)
         }
     }
 
-    public IReadOnlyList<PlaylistEntry> Playlist => Enumerable.Range(0, Songs.Count)
+    public IReadOnlyList<TraxSong> SongList
+    {
+        get => _songs;
+        set => _songs = value.Count is > 0 and <= MaxPlaylist ? value : Songs;
+    }
+
+    public IReadOnlyList<PlaylistEntry> Playlist => Enumerable.Range(0, SongList.Count)
         .Select(i => new PlaylistEntry((int)d.U32(Map.Playlist + i * PlaylistEntrySize), d[Map.Playlist + i * PlaylistEntrySize + PlaylistPlay]))
         .ToList();
 
@@ -262,13 +272,13 @@ public sealed class GameOptions(SaveBuffer d)
         get
         {
             var entries = Playlist;
-            return entries.Select(e => e.Song).Distinct().Count() == Songs.Count && entries.All(e => e.Song >= 0 && e.Song < Songs.Count && e.Play < SongPlay.Count);
+            return entries.Select(e => e.Song).Distinct().Count() == SongList.Count && entries.All(e => e.Song >= 0 && e.Song < SongList.Count && e.Play < SongPlay.Count);
         }
     }
 
     public void SetPlaylist(IReadOnlyList<PlaylistEntry> entries)
     {
-        if (entries.Count != Songs.Count || entries.Select(e => e.Song).Distinct().Count() != Songs.Count || entries.Any(e => e.Song < 0 || e.Song >= Songs.Count))
+        if (entries.Count != SongList.Count || entries.Select(e => e.Song).Distinct().Count() != SongList.Count || entries.Any(e => e.Song < 0 || e.Song >= SongList.Count))
         {
             throw new ArgumentException("The playlist must hold every song once.");
         }
@@ -277,6 +287,43 @@ public sealed class GameOptions(SaveBuffer d)
             d.U32(Map.Playlist + i * PlaylistEntrySize, (uint)entries[i].Song);
             d[Map.Playlist + i * PlaylistEntrySize + PlaylistPlay] = (byte)Math.Clamp(entries[i].Play, 0, SongPlay.Count - 1);
         }
+    }
+
+    public int MissingSongs(IReadOnlyList<int> defaultPlays) => FittedPlaylist(defaultPlays).Count(e => e.Fresh);
+
+    public bool FitPlaylist(IReadOnlyList<int> defaultPlays)
+    {
+        var fitted = FittedPlaylist(defaultPlays);
+        var current = Playlist;
+        if (fitted.Select(f => f.Entry).SequenceEqual(current))
+        {
+            return false;
+        }
+        SetPlaylist(fitted.Select(f => f.Entry).ToList());
+        return true;
+    }
+
+    private List<(PlaylistEntry Entry, bool Fresh)> FittedPlaylist(IReadOnlyList<int> defaultPlays)
+    {
+        var count = SongList.Count;
+        var kept = new List<(PlaylistEntry, bool)>();
+        var seen = new HashSet<int>();
+        foreach (var entry in Playlist)
+        {
+            if (entry.Song >= 0 && entry.Song < count && entry.Play < SongPlay.Count && seen.Add(entry.Song))
+            {
+                kept.Add((entry, false));
+            }
+        }
+        for (var song = 0; song < count; song++)
+        {
+            if (seen.Add(song))
+            {
+                var play = song < defaultPlays.Count ? defaultPlays[song] : SongPlay.Count - 1;
+                kept.Add((new PlaylistEntry(song, Math.Clamp(play, 0, SongPlay.Count - 1)), true));
+            }
+        }
+        return kept;
     }
 
     public PlayerOptions Player(int index)

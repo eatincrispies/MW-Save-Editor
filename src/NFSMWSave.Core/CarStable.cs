@@ -990,6 +990,33 @@ public sealed class CarStable
         return changed;
     }
 
+    public IReadOnlyList<StockCar> MissingStockCars(IEnumerable<StockCar> cars) => cars.Where(c => LotRecord(c.VehicleKey) < 0).ToList();
+
+    public int RestoreStockCars(IEnumerable<StockCar> cars)
+    {
+        var missing = MissingStockCars(cars);
+        if (missing.Count > FreeCarRecords() - LotReserve)
+        {
+            throw new InvalidOperationException($"This save needs {missing.Count} car records for the missing cars but only has room for {Math.Max(0, FreeCarRecords() - LotReserve)}.");
+        }
+        foreach (var car in missing)
+        {
+            var slot = FreeCarSlot();
+            var to = CarAt(slot);
+            _d.U32(to, (uint)slot);
+            _d.U32(to + FeKeyOffset, car.FeKey);
+            _d.U32(to + VehicleKeyOffset, car.VehicleKey);
+            _d.U32(to + FilterOffset, car.Filter);
+            _d[to + CustomizationOffset] = Layout.InvalidIndex;
+            _d[to + CareerOffset] = Layout.InvalidIndex;
+        }
+        if (missing.Count > 0)
+        {
+            Reload();
+        }
+        return missing.Count;
+    }
+
     private int LotRecord(uint vehicleKey)
     {
         for (var slot = 0; slot < Layout.CarCount; slot++)
